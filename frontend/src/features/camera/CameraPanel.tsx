@@ -7,16 +7,12 @@ import {
 import { Button } from "../../components/ui/Button";
 import { WebRtcPlayer, type WebRtcStats } from "./WebRtcPlayer";
 import { CameraStats } from "./CameraStats";
-
-type CameraState = 
-  | "disconnected"
-  | "connecting"
-  | "streaming"
-  | "reconnecting";
+import { useCamera } from "./CameraContext";
 
 export function CameraPanel() {
   const { t } = useLanguage();
-  const [cameraState, setCameraState] = useState<CameraState>("disconnected");
+  const cameraUrl = import.meta.env.VITE_CAMERA_WHEP_URL;
+  const { cameraState, setCameraState } = useCamera();
   const [cameraStats, setCameraStats] = useState<WebRtcStats | null>(null);
 
   const handleCameraStats = useCallback((stats: WebRtcStats) => {
@@ -26,7 +22,7 @@ export function CameraPanel() {
   const handleCameraError = useCallback(() => {
     setCameraStats(null);
     setCameraState("reconnecting");
-  }, []);
+  }, [setCameraState]);
 
   useEffect(() => {
     if (cameraState !== "reconnecting") return;
@@ -36,7 +32,7 @@ export function CameraPanel() {
     }, 3000);
 
     return () => clearTimeout(timer);
-  }, [cameraState]);
+  }, [cameraState, setCameraState]);
 
   useEffect(() => {
     if (cameraState !== "connecting") return;
@@ -52,7 +48,7 @@ export function CameraPanel() {
         <div className="flex aspect-video w-full flex-col items-center justify-center gap-2">
           <ArrowPathIcon className="size-8 animate-spin text-yellow-400" />
           <span className="text-sm font-semibold">
-            Reconnecting...
+            {t("cameraReconnecting")}
           </span>
         </div>
       );
@@ -62,7 +58,7 @@ export function CameraPanel() {
       return (
         <div className="relative aspect-video w-full overflow-hidden rounded-md bg-black">
           <WebRtcPlayer
-            url="http://192.168.1.20:8889/camera/whep"
+            url={cameraUrl}
             onPlaying={handleCameraPlaying}
             onError={handleCameraError}
             onStats={handleCameraStats}
@@ -107,7 +103,7 @@ export function CameraPanel() {
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-semibold">{t("cameraPreview")}</h2>
         <Button onClick={toggleCamera}>
-          {cameraState === "disconnected" ? "Connect" : "Disconnect"}
+          {cameraState === "disconnected" ? t("connect") : t("disconnect")}
         </Button>
       </div>
       <div className="flex flex-col items-center justify-center gap-2">

@@ -1,9 +1,11 @@
 import { useLanguage } from "../../i18n/LanguageContext";
 import { useConnection } from "../../features/connection/ConnectionContext";
+import { useCamera } from "../../features/camera/CameraContext";
 
 export function SystemStatus() {
   const { t } = useLanguage();
   const { connectionState, controllerState } = useConnection();
+  const { cameraState } = useCamera();
   const serverStatusText =
     connectionState === "connected"
       ? t("connected")
@@ -32,11 +34,20 @@ export function SystemStatus() {
         ? "bg-amber-50 ring-amber-500/20"
         : "bg-red-500 ring-red-500/20";
 
+  const cameraStatusText = t(cameraState);
+
+  const cameraStatusColor =
+    cameraState === "streaming"
+      ? "bg-green-500 ring-green-500/20"
+      : cameraState === "disconnected"
+        ? "bg-red-500 ring-red-500/20"
+        : "bg-amber-500 ring-amber-500/20";
+
   return (
     <div className="flex flex-col items-end gap-y-2">
       <div className="flex items-center gap-2">
         <span className="text-sm whitespace-nowrap text-slate-300">
-          Server: {serverStatusText}
+          {t("SERVER")}: {serverStatusText}
         </span>
         <span
           aria-hidden="true"
@@ -45,7 +56,7 @@ export function SystemStatus() {
       </div>
       <div className="flex items-center gap-2">
         <span className="text-sm whitespace-nowrap text-slate-300">
-          Controller: {controllerStateText}
+          {t("CONTROLLER")}: {controllerStateText}
         </span>
         <span
           aria-hidden="true"
@@ -54,11 +65,11 @@ export function SystemStatus() {
       </div>
       <div className="flex items-center gap-2">
         <span className="text-sm whitespace-nowrap text-slate-300">
-          Camera: Disconnected
+          {t("CAMERA")}: {cameraStatusText}
         </span>
         <span
           aria-hidden="true"
-          className="h-3 w-3 shrink-0 rounded-full bg-red-500 ring-2 ring-red-500/20"
+          className={`h-3 w-3 shrink-0 rounded-full ring-2 ${cameraStatusColor}`}
         />
       </div>
     </div>
