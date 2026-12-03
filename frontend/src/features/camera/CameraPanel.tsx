@@ -88,9 +88,7 @@ export function CameraPanel() {
     setCameraStats(null);
 
     setCameraState(
-      cameraState === "disconnected" 
-        ? "connecting" 
-        : "disconnected"
+      cameraState === "disconnected" ? "connecting" : "disconnected",
     );
   }
 
