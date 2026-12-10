@@ -197,6 +197,7 @@ func (c *GRBLController) CheckConnection() error {
 		response += string(buffer[:n])
 
 		if strings.Contains(response, "<") && strings.Contains(response, ">") {
+			log.Printf("[GRBL Status] %s", strings.TrimSpace(response))
 			return nil
 		}
 	}
