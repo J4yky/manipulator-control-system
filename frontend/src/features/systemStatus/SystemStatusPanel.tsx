@@ -3,6 +3,7 @@ import { useMachine } from "../machine/MachineContext";
 import { useConnection } from "../connection/ConnectionContext";
 import { sendWebSocketMessage } from "../../services/websocket";
 import type { HomeCommand } from "../../types/commands";
+import { createRequestId } from "../../utils/requestId";
 
 export function SystemStatusPanel() {
   const { t } = useLanguage();
@@ -63,7 +64,7 @@ export function SystemStatusPanel() {
 
     const command: HomeCommand = {
       type: "home",
-      requestId: crypto.randomUUID(),
+      requestId: createRequestId(),
     };
 
     sendWebSocketMessage(command);

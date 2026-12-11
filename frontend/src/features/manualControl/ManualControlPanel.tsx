@@ -5,6 +5,7 @@ import type { Axis, MoveCommand } from "../../types/commands";
 import { sendWebSocketMessage } from "../../services/websocket";
 import { useMachine } from "../machine/MachineContext";
 import { useConnection } from "../connection/ConnectionContext";
+import { createRequestId } from "../../utils/requestId";
 
 type MoveDirection = -1 | 1;
 
@@ -77,7 +78,7 @@ export function ManualControlPanel() {
 
     const command: MoveCommand = {
       type: "move",
-      requestId: crypto.randomUUID(),
+      requestId: createRequestId(),
       axis: selectedAxis,
       distanceMm: distanceValue * direction,
       speedMmPerSecond: speedValue,
