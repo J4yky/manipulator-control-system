@@ -69,11 +69,7 @@ type HomingStateEvent struct {
 	State string `json:"state"`
 }
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		return true
-	},
-}
+var upgrader = websocket.Upgrader{}
 
 const (
 	grblPort     = "/dev/serial/by-id/usb-Arduino__www.arduino.cc__0043_24238313635351910130-if00"
@@ -509,5 +505,5 @@ func main() {
 	mux.Handle("/", frontend)
 
 	log.Println("Backend listening on :8080")
-	log.Fatal(http.ListenAndServe(":8080", mux))
+	log.Fatal(http.ListenAndServe("127.0.0.1:8080", mux))
 }
