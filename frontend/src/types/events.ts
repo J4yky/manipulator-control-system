@@ -1,4 +1,4 @@
-import type { MachineStatus } from "./machine";
+import type { MachineStatus, HomingState } from "./machine";
 
 export type MachineState = "idle" | "moving" | "homing" | "alarm" | "stopped";
 
@@ -56,6 +56,12 @@ export type ServerEvent =
   | MachineStatusEvent
   | ControllerStateEvent
   | CameraStateEvent
+  | HomingStateEvent
   | LogEvent
   | ErrorEvent
   | AckEvent;
+
+export type HomingStateEvent = {
+  type: "homingState";
+  state: HomingState;
+};

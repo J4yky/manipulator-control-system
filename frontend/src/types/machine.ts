@@ -17,3 +17,5 @@ export type MachineStatus = {
   feedRate: number;
   spindleSpeed: number;
 };
+
+export type HomingState = "required" | "homing" | "homed" | "failed";

@@ -1,8 +1,9 @@
 import { createContext, useContext } from "react";
-import type { MachineStatus } from "../../types/machine";
+import type { MachineStatus, HomingState } from "../../types/machine";
 
 type MachineContextValue = {
   machineStatus: MachineStatus | null;
+  homingState: HomingState | null;
 };
 
 export const MachineContext = createContext<MachineContextValue | undefined>(

@@ -92,6 +92,14 @@ func (c *GRBLController) SendCommand(command string) ([]string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	return c.sendCommandLocked(command, 3*time.Second)
+}
+
+func (c *GRBLController) sendCommandLocked(
+	command string,
+	timeout time.Duration,
+) ([]string, error) {
+
 	if c.port == nil {
 		return nil, fmt.Errorf("GRBL controller is not connected")
 	}
@@ -109,7 +117,7 @@ func (c *GRBLController) SendCommand(command string) ([]string, error) {
 		return nil, err
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(timeout)
 
 	var response []string
 	var pending string
@@ -157,6 +165,14 @@ func (c *GRBLController) SendCommand(command string) ([]string, error) {
 			if strings.HasPrefix(line, "error:") {
 				return response, fmt.Errorf("GRBL returned %s", line)
 			}
+
+			if strings.HasPrefix(line, "ALARM:") {
+				return response, fmt.Errorf("GRBL returned %s", line)
+			}
+
+			if strings.HasPrefix(line, "Grbl ") {
+				return response, fmt.Errorf("GRBL resterted during command")
+			}
 		}
 	}
 
@@ -168,6 +184,10 @@ func (c *GRBLController) ReadStatusReport() (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	return c.readStatusReportLocked()
+}
+
+func (c *GRBLController) readStatusReportLocked() (string, error) {
 	if c.port == nil {
 		return "", fmt.Errorf("GRBL controller is not connected")
 	}
@@ -196,6 +216,11 @@ func (c *GRBLController) ReadStatusReport() (string, error) {
 
 		response += string(buffer[:n])
 
+		if strings.Contains(response, "Grbl ") {
+			c.markDisconnected()
+			return "", fmt.Errorf("GRBL restarted")
+		}
+
 		start := strings.IndexByte(response, '<')
 
 		if start != -1 {
@@ -214,4 +239,51 @@ func (c *GRBLController) ReadStatusReport() (string, error) {
 func (c *GRBLController) CheckConnection() error {
 	_, err := c.ReadStatusReport()
 	return err
+}
+
+func (c *GRBLController) Home() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	report, err := c.readStatusReportLocked()
+	if err != nil {
+		return err
+	}
+
+	status, err := ParseStatusReport(report)
+	if err != nil {
+		return err
+	}
+
+	if status.State != "Idle" && status.State != "Alarm" {
+		return fmt.Errorf(
+			"cannot start homing in state %s",
+			status.State,
+		)
+	}
+
+	if status.LimitSwitches.X || status.LimitSwitches.Y || status.LimitSwitches.Z {
+		return fmt.Errorf("limit switch is already triggered")
+	}
+
+	_, err = c.sendCommandLocked("$H", 10*time.Minute)
+	if err != nil {
+		return err
+	}
+
+	report, err = c.readStatusReportLocked()
+	if err != nil {
+		return err
+	}
+
+	status, err = ParseStatusReport(report)
+	if err != nil {
+		return err
+	}
+
+	if status.State != "Idle" || status.LimitSwitches.X || status.LimitSwitches.Y || status.LimitSwitches.Z {
+		return fmt.Errorf("invalid machine state after homing")
+	}
+
+	return nil
 }

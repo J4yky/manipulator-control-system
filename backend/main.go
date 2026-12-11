@@ -62,6 +62,11 @@ type MachineStatusEvent struct {
 	Status *controller.MachineStatus `json:"status"`
 }
 
+type HomingStateEvent struct {
+	Type  string `json:"type"`
+	State string `json:"state"`
+}
+
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true
@@ -76,6 +81,7 @@ const (
 func wsHandler(
 	grbl *controller.GRBLController,
 	clients *WSClients,
+	machine *MachineRuntime,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -94,14 +100,22 @@ func wsHandler(
 
 		log.Println("WebSocket client connected")
 
-		controllerState := "disconnected"
-		if grbl.IsConnected() {
-			controllerState = "connected"
-		}
+		// controllerState := "disconnected"
+		// if grbl.IsConnected() {
+		// 	controllerState = "connected"
+		// }
 
-		if err := client.WriteJSON(ControllerStateEvent{
-			Type:  "controllerState",
-			State: controllerState,
+		// if err := client.WriteJSON(ControllerStateEvent{
+		// 	Type:  "controllerState",
+		// 	State: controllerState,
+		// }); err != nil {
+		// 	log.Println("WebSocket write error:", err)
+		// 	return
+		// }
+
+		if err := client.WriteJSON(HomingStateEvent{
+			Type:  "homingState",
+			State: machine.HomingState(),
 		}); err != nil {
 			log.Println("WebSocket write error:", err)
 			return
@@ -158,7 +172,7 @@ func wsHandler(
 					continue
 				}
 
-				response, err := grbl.SendCommand(grblCommand)
+				response, err := machine.Move(grbl, grblCommand)
 
 				if err != nil {
 					log.Println("GRBL command error:", err)
@@ -199,6 +213,39 @@ func wsHandler(
 					log.Println("WebSocket write error:", err)
 				}
 
+			case "home":
+				requestID := header.RequestID
+
+				complete := func(err error) {
+					if err != nil {
+						log.Println("Homing error:", err)
+
+						if err := client.WriteJSON(ErrorEvent{
+							Type:      "error",
+							RequestID: requestID,
+							Message:   err.Error(),
+							Timestamp: time.Now().Format(time.RFC3339),
+						}); err != nil {
+							log.Println("WebSocket write error:", err)
+						}
+
+						return
+					}
+
+					log.Println("Homing completed successfully")
+
+					if err := client.WriteJSON(AckEvent{
+						Type:      "ack",
+						RequestID: requestID,
+					}); err != nil {
+						log.Println("WebSocket write error:", err)
+					}
+				}
+
+				if err := machine.StartHome(grbl, clients, complete); err != nil {
+					complete(err)
+				}
+
 			default:
 				log.Println("Unknown message type:", header.Type)
 			}
@@ -216,86 +263,128 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 func reconnectGRBL(
 	grbl *controller.GRBLController,
 	clients *WSClients,
+	machine *MachineRuntime,
 ) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
 	for range ticker.C {
-		if grbl.IsConnected() {
-			report, err := grbl.ReadStatusReport()
+		pollGRBL(grbl, clients, machine)
+	}
+}
 
-			if err != nil {
-				log.Println("GRBL connection lost:", err)
+func pollGRBL(
+	grbl *controller.GRBLController,
+	clients *WSClients,
+	machine *MachineRuntime,
+) {
+	if !machine.operationMu.TryLock() {
+		return
+	}
 
-				clients.Broadcast(ControllerStateEvent{
-					Type:  "controllerState",
-					State: "disconnected",
-				})
+	defer machine.operationMu.Unlock()
 
-				clients.Broadcast(MachineStatusEvent{
-					Type:   "machineStatus",
-					Status: nil,
-				})
+	defer func() {
+		clients.Broadcast(HomingStateEvent{
+			Type:  "homingState",
+			State: machine.HomingState(),
+		})
+	}()
 
-				continue
-			}
+	if grbl.IsConnected() {
+		report, err := grbl.ReadStatusReport()
 
-			status, err := controller.ParseStatusReport(report)
+		if err != nil {
+			log.Println("GRBL connection lost:", err)
+			machine.setHomingState("required")
 
-			if err != nil {
-				log.Println("GRBL status parsing error:", err)
-
-				clients.Broadcast(MachineStatusEvent{
-					Type:   "machineStatus",
-					Status: nil,
-				})
-
-				continue
-			}
+			clients.Broadcast(ControllerStateEvent{
+				Type:  "controllerState",
+				State: "disconnected",
+			})
 
 			clients.Broadcast(MachineStatusEvent{
 				Type:   "machineStatus",
-				Status: &status,
+				Status: nil,
 			})
 
-			continue
+			return
 		}
 
-		log.Println("[GRBL reconnect] Trying to reconnect...")
-		log.Println("[GRBL reconnect] Opening serial port...")
+		status, err := controller.ParseStatusReport(report)
 
-		if err := grbl.Connect(grblPort, grblBaudRate); err != nil {
-			log.Println("[GRBL reconnect] Open failed:", err)
-			continue
-		}
-
-		log.Println("[GRBL reconnect] Serial port opened")
-		log.Println("[GRBL reconnect] Starting handshake...")
-
-		response, err := grbl.SendCommand("$I")
 		if err != nil {
-			log.Println("[GRBL reconnect] Handshake failed:", err)
+			log.Println("GRBL status parsing error:", err)
+			machine.setHomingState("required")
 
-			if err := grbl.Close(); err != nil {
-				log.Println("[GRBL reconnect] Close error:", err)
-			}
+			clients.Broadcast(MachineStatusEvent{
+				Type:   "machineStatus",
+				Status: nil,
+			})
 
-			continue
+			return
 		}
 
-		log.Println("[GRBL reconnect] Handshake response:", response)
-		log.Println("[GRBL reconnect] GRBL controller reconnected")
+		if status.State == "Alarm" || status.State == "Sleep" {
+			machine.setHomingState("required")
+		}
+
+		clients.Broadcast(MachineStatusEvent{
+			Type:   "machineStatus",
+			Status: &status,
+		})
 
 		clients.Broadcast(ControllerStateEvent{
 			Type:  "controllerState",
 			State: "connected",
 		})
+
+		return
 	}
+
+	log.Println("[GRBL reconnect] Trying to reconnect...")
+	log.Println("[GRBL reconnect] Opening serial port...")
+
+	machine.setHomingState("required")
+
+	if err := grbl.Connect(grblPort, grblBaudRate); err != nil {
+		log.Println("[GRBL reconnect] Open failed:", err)
+		return
+	}
+
+	log.Println("[GRBL reconnect] Serial port opened")
+	log.Println("[GRBL reconnect] Starting handshake...")
+
+	response, err := grbl.SendCommand("$I")
+	if err != nil {
+		log.Println("[GRBL reconnect] Handshake failed:", err)
+
+		if err := grbl.Close(); err != nil {
+			log.Println("[GRBL reconnect] Close error:", err)
+		}
+
+		return
+	}
+
+	log.Println("[GRBL reconnect] Handshake response:", response)
+	log.Println("[GRBL reconnect] GRBL controller reconnected")
+
+	clients.Broadcast(ControllerStateEvent{
+		Type:  "controllerState",
+		State: "connected",
+	})
+
 }
 
 func (c *WSClient) WriteJSON(v any) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+
+	if err := c.conn.SetWriteDeadline(
+		time.Now().Add(2 * time.Second),
+	); err != nil {
+		return err
+	}
 
 	return c.conn.WriteJSON(v)
 }
@@ -333,6 +422,7 @@ func (c *WSClients) Broadcast(v any) {
 
 func main() {
 	var grbl controller.GRBLController
+	var machine MachineRuntime
 
 	err := grbl.Connect(grblPort, grblBaudRate)
 	if err != nil {
@@ -351,11 +441,11 @@ func main() {
 
 	clients := NewWSClients()
 
-	go reconnectGRBL(&grbl, clients)
+	go reconnectGRBL(&grbl, clients, &machine)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
-	mux.HandleFunc("/ws", wsHandler(&grbl, clients))
+	mux.HandleFunc("/ws", wsHandler(&grbl, clients, &machine))
 
 	frontend := http.FileServer(
 		http.Dir("../frontend/dist"),

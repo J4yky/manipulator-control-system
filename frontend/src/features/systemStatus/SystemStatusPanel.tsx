@@ -1,9 +1,13 @@
 import { useLanguage } from "../../i18n/LanguageContext";
 import { useMachine } from "../machine/MachineContext";
+import { useConnection } from "../connection/ConnectionContext";
+import { sendWebSocketMessage } from "../../services/websocket";
+import type { HomeCommand } from "../../types/commands";
 
 export function SystemStatusPanel() {
   const { t } = useLanguage();
-  const { machineStatus } = useMachine();
+  const { machineStatus, homingState } = useMachine();
+  const { connectionState, controllerState } = useConnection();
 
   const stateColor = (() => {
     switch (machineStatus?.state.split(":")[0]) {
@@ -26,6 +30,44 @@ export function SystemStatusPanel() {
         return "text-slate-400";
     }
   })();
+
+  const homingStatusText = {
+    required: t("homingRequired"),
+    homing: t("homingInProgress"),
+    homed: t("homingCompleted"),
+    failed: t("homingFailed"),
+  };
+
+  const homingStatusColors = {
+    required: "text-amber-400",
+    homing: "text-blue-400",
+    homed: "text-green-400",
+    failed: "text-red-400",
+  };
+
+  const canStartHoming =
+    connectionState === "connected" &&
+    controllerState === "connected" &&
+    homingState !== null &&
+    homingState !== "homing" &&
+    machineStatus !== null &&
+    (machineStatus.state === "Idle" || machineStatus.state === "Alarm") &&
+    !machineStatus.limitSwitches.x &&
+    !machineStatus.limitSwitches.y &&
+    !machineStatus.limitSwitches.z;
+
+  function handleHoming() {
+    if (!canStartHoming) {
+      return;
+    }
+
+    const command: HomeCommand = {
+      type: "home",
+      requestId: crypto.randomUUID(),
+    };
+
+    sendWebSocketMessage(command);
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -55,8 +97,12 @@ export function SystemStatusPanel() {
         </div>
         <div className="flex items-center justify-between py-4">
           <span className="text-sm text-slate-400">{t("homing")}</span>
-          <span className="text-sm font-medium text-slate-100">
-            {t("notHomed")}
+          <span
+            className={`text-sm font-medium ${
+              homingState ? homingStatusColors[homingState] : "text-slate-400"
+            }`}
+          >
+            {homingState ? homingStatusText[homingState] : "-"}
           </span>
         </div>
         <div className="flex items-center justify-between py-4">
@@ -101,6 +147,14 @@ export function SystemStatusPanel() {
           </div>
         </div>
       </div>
+      <button
+        type="button"
+        onClick={handleHoming}
+        disabled={!canStartHoming}
+        className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+      >
+        {homingState === "homing" ? t("homingInProgress") : t("startHoming")}
+      </button>
     </div>
   );
 }

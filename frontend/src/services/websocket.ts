@@ -1,6 +1,6 @@
 import type { ConnectionState } from "../types/events";
 import type { IncomingMessage, OutgoingMessage } from "../types/messages";
-import type { MachineStatus } from "../types/machine";
+import type { MachineStatus, HomingState } from "../types/machine";
 
 let socket: WebSocket | null = null;
 
@@ -13,6 +13,8 @@ let onControllerStateChange: ((state: ConnectionState) => void) | null = null;
 
 let onMachineStatusChange: ((status: MachineStatus | null) => void) | null =
   null;
+
+let onHomingStateChange: ((state: HomingState | null) => void) | null = null;
 
 function setConnectionState(state: ConnectionState) {
   connectionState = state;
@@ -39,6 +41,12 @@ export function setMachineStatusListener(
   listener: ((status: MachineStatus | null) => void) | null,
 ) {
   onMachineStatusChange = listener;
+}
+
+export function setHomingStateListener(
+  listener: ((state: HomingState | null) => void) | null,
+) {
+  onHomingStateChange = listener;
 }
 
 export function connectWebSocket() {
@@ -73,6 +81,7 @@ export function connectWebSocket() {
     setConnectionState("disconnected");
     onControllerStateChange?.("disconnected");
     onMachineStatusChange?.(null);
+    onHomingStateChange?.(null);
   };
 }
 
@@ -118,12 +127,17 @@ function handleIncomingMessage(rawMessage: string) {
 
         if (message.state !== "connected") {
           onMachineStatusChange?.(null);
+          onHomingStateChange?.(null);
         }
 
         break;
 
       case "machineStatus":
         onMachineStatusChange?.(message.status);
+        break;
+
+      case "homingState":
+        onHomingStateChange?.(message.state);
         break;
 
       default:

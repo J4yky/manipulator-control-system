@@ -3,16 +3,65 @@ import { Button } from "../../components/ui/Button";
 import { useLanguage } from "../../i18n/LanguageContext";
 import type { Axis, MoveCommand } from "../../types/commands";
 import { sendWebSocketMessage } from "../../services/websocket";
+import { useMachine } from "../machine/MachineContext";
+import { useConnection } from "../connection/ConnectionContext";
 
 type MoveDirection = -1 | 1;
 
 export function ManualControlPanel() {
   const { t } = useLanguage();
+  const { machineStatus, homingState } = useMachine();
+  const { connectionState, controllerState } = useConnection();
   const [selectedAxis, setSelectedAxis] = useState<Axis>("X");
   const [distance, setDistance] = useState("10");
   const [speed, setSpeed] = useState("5");
+  const canMove =
+    connectionState === "connected" &&
+    controllerState === "connected" &&
+    homingState === "homed" &&
+    machineStatus !== null &&
+    machineStatus.state === "Idle" &&
+    !machineStatus.limitSwitches.x &&
+    !machineStatus.limitSwitches.y &&
+    !machineStatus.limitSwitches.z;
+
+  const movementBlockedReason = (() => {
+    if (connectionState !== "connected" || controllerState !== "connected") {
+      return t("movementNoConnection");
+    }
+
+    if (homingState === "homing") {
+      return t("movementBlockedHoming");
+    }
+
+    if (homingState !== "homed") {
+      return t("movementRequiresHoming");
+    }
+
+    if (!machineStatus) {
+      return t("movementNoStatus");
+    }
+
+    if (
+      machineStatus.limitSwitches.x ||
+      machineStatus.limitSwitches.y ||
+      machineStatus.limitSwitches.z
+    ) {
+      return t("movementLimitTriggered");
+    }
+
+    if (machineStatus.state !== "Idle") {
+      return t("movementNotIdle");
+    }
+
+    return null;
+  })();
 
   function handleMove(direction: MoveDirection) {
+    if (!canMove) {
+      return;
+    }
+
     const distanceValue = Number(distance);
     const speedValue = Number(speed);
 
@@ -106,8 +155,12 @@ export function ManualControlPanel() {
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <Button onClick={() => handleMove(-1)}>{t("move")} -</Button>
-        <Button onClick={() => handleMove(1)}>{t("move")} +</Button>
+        <Button onClick={() => handleMove(-1)} disabled={!canMove}>
+          {t("move")} -
+        </Button>
+        <Button onClick={() => handleMove(1)} disabled={!canMove}>
+          {t("move")} +
+        </Button>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -115,6 +168,16 @@ export function ManualControlPanel() {
         <p className="text-sm text-slate-400">Distance: {distance}</p>
         <p className="text-sm text-slate-400">Speed: {speed}</p>
       </div>
+
+      {!canMove && (
+        <div className="rounded-md border border-amber-500/20 bg-amber-500/10 p-3">
+          <p className="text-sm font-medium text-amber-400">
+            {t("movementBlocked")}
+          </p>
+
+          <p className="mt-1 text-xs text-slate-400">{movementBlockedReason}</p>
+        </div>
+      )}
     </div>
   );
 }
