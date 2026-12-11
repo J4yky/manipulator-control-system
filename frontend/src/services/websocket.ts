@@ -1,6 +1,7 @@
 import type { ConnectionState } from "../types/events";
 import type { IncomingMessage, OutgoingMessage } from "../types/messages";
 import type { MachineStatus, HomingState } from "../types/machine";
+import { addLog } from "../features/logs/logsStore";
 
 let socket: WebSocket | null = null;
 
@@ -15,6 +16,9 @@ let onMachineStatusChange: ((status: MachineStatus | null) => void) | null =
   null;
 
 let onHomingStateChange: ((state: HomingState | null) => void) | null = null;
+
+let lastControllerState: ConnectionState | null = null;
+let lastHomingState: HomingState | null = null;
 
 function setConnectionState(state: ConnectionState) {
   connectionState = state;
@@ -65,6 +69,7 @@ export function connectWebSocket() {
   socket.onopen = () => {
     setConnectionState("connected");
     console.log("WebSocket connected");
+    addLog("info", "SERVER", "WebSocket connected");
   };
 
   socket.onmessage = (event) => {
@@ -73,6 +78,7 @@ export function connectWebSocket() {
 
   socket.onerror = (error) => {
     console.error("WebSocket error:", error);
+    addLog("error", "SERVER", "WebSocket connection error");
   };
 
   socket.onclose = () => {
@@ -82,6 +88,9 @@ export function connectWebSocket() {
     onControllerStateChange?.("disconnected");
     onMachineStatusChange?.(null);
     onHomingStateChange?.(null);
+    addLog("warning", "SERVER", "WebSocket disconnected");
+    lastControllerState = null;
+    lastHomingState = null;
   };
 }
 
@@ -107,6 +116,16 @@ export function sendWebSocketMessage(message: OutgoingMessage) {
   }
 
   socket.send(JSON.stringify(message));
+
+  if (message.type === "move") {
+    addLog(
+      "info",
+      "SERVER",
+      `Move ${message.axis}: ${message.distanceMm} mm, ${message.speedMmPerSecond} mm/s`,
+    );
+  } else {
+    addLog("info", "SERVER", `Command sent: ${message.type}`);
+  }
 }
 
 function handleIncomingMessage(rawMessage: string) {
@@ -116,13 +135,29 @@ function handleIncomingMessage(rawMessage: string) {
     switch (message.type) {
       case "ack":
         console.log("Command acknowledged:", message.requestId);
+        addLog("info", "SERVER", "Command acknowledged");
         break;
 
       case "error":
         console.error("Backend error:", message.message);
+        addLog("error", "SERVER", message.message, message.timestamp);
+        break;
+
+      case "log":
+        addLog(message.level, "SERVER", message.message, message.timestamp);
         break;
 
       case "controllerState":
+        if (lastControllerState !== message.state) {
+          addLog(
+            message.state === "disconnected" ? "warning" : "info",
+            "CONTROLLER",
+            `Controller: ${message.state}`,
+          );
+
+          lastControllerState = message.state;
+        }
+
         onControllerStateChange?.(message.state);
 
         if (message.state !== "connected") {
@@ -137,6 +172,20 @@ function handleIncomingMessage(rawMessage: string) {
         break;
 
       case "homingState":
+        if (lastHomingState !== message.state) {
+          addLog(
+            message.state === "failed"
+              ? "error"
+              : message.state === "required"
+                ? "warning"
+                : "info",
+            "CONTROLLER",
+            `Homing: ${message.state}`,
+          );
+
+          lastHomingState = message.state;
+        }
+
         onHomingStateChange?.(message.state);
         break;
 
