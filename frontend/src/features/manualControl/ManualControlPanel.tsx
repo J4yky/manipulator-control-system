@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { useLanguage } from "../../i18n/LanguageContext";
-import type { Axis, MoveCommand } from "../../types/commands";
+import type { Axis, MoveCommand, StopCommand } from "../../types/commands";
 import { sendWebSocketMessage } from "../../services/websocket";
 import { useMachine } from "../machine/MachineContext";
 import { useConnection } from "../connection/ConnectionContext";
@@ -91,6 +91,15 @@ export function ManualControlPanel() {
     console.log(jsonCommand);
   }
 
+  function handleStop() {
+    const command: StopCommand = {
+      type: "stop",
+      requestId: createRequestId(),
+    };
+
+    sendWebSocketMessage(command);
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <h2 className="text-xl font-semibold">{t("manualControl")}</h2>
@@ -163,6 +172,16 @@ export function ManualControlPanel() {
           {t("move")} +
         </Button>
       </div>
+
+      <Button
+        variant="danger"
+        size="large"
+        onClick={handleStop}
+        disabled={connectionState !== "connected"}
+        className="w-full"
+      >
+        STOP
+      </Button>
 
       <div className="flex flex-col gap-2">
         <p className="text-sm text-slate-400">Selected axis: {selectedAxis}</p>

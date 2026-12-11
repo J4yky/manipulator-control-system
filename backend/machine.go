@@ -9,6 +9,7 @@ import (
 
 type MachineRuntime struct {
 	operationMu sync.Mutex
+	stopMu      sync.Mutex
 
 	stateMu     sync.RWMutex
 	homingState string
@@ -20,6 +21,11 @@ func (m *MachineRuntime) Move(
 ) ([]string, error) {
 	if !m.operationMu.TryLock() {
 		return nil, fmt.Errorf("machine is busy")
+	}
+
+	if grbl.StopRequested() {
+		m.operationMu.Unlock()
+		return nil, fmt.Errorf("STOP in progress")
 	}
 
 	defer m.operationMu.Unlock()
@@ -90,6 +96,11 @@ func (m *MachineRuntime) StartHome(
 		return fmt.Errorf("machine is busy")
 	}
 
+	if grbl.StopRequested() {
+		m.operationMu.Unlock()
+		return fmt.Errorf("STOP in progress")
+	}
+
 	m.setHomingState("homing")
 
 	go func() {
@@ -122,4 +133,32 @@ func (m *MachineRuntime) StartHome(
 	}()
 
 	return nil
+}
+
+func (m *MachineRuntime) Stop(
+	grbl *controller.GRBLController,
+	clients *WSClients,
+) error {
+	m.stopMu.Lock()
+	defer m.stopMu.Unlock()
+
+	err := grbl.Stop()
+
+	m.operationMu.Lock()
+	defer m.operationMu.Unlock()
+	defer grbl.ClearStop()
+
+	m.setHomingState("required")
+
+	clients.Broadcast(MachineStatusEvent{
+		Type:   "machineStatus",
+		Status: nil,
+	})
+
+	clients.Broadcast(HomingStateEvent{
+		Type:  "homingState",
+		State: "required",
+	})
+
+	return err
 }

@@ -5,6 +5,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.bug.st/serial"
@@ -13,6 +14,8 @@ import (
 type GRBLController struct {
 	mu   sync.Mutex
 	port serial.Port
+
+	stopRequested atomic.Bool
 }
 
 func (c *GRBLController) Connect(
@@ -21,6 +24,10 @@ func (c *GRBLController) Connect(
 ) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if c.StopRequested() {
+		return fmt.Errorf("STOP in progress")
+	}
 
 	mode := &serial.Mode{
 		BaudRate: baudRate,
@@ -99,6 +106,9 @@ func (c *GRBLController) sendCommandLocked(
 	command string,
 	timeout time.Duration,
 ) ([]string, error) {
+	if c.StopRequested() {
+		return nil, fmt.Errorf("operation interrupted by STOP")
+	}
 
 	if c.port == nil {
 		return nil, fmt.Errorf("GRBL controller is not connected")
@@ -126,6 +136,10 @@ func (c *GRBLController) sendCommandLocked(
 	for time.Now().Before(deadline) {
 		n, err := c.port.Read(buffer)
 
+		if c.StopRequested() {
+			return nil, fmt.Errorf("operation interrupted by STOP")
+		}
+
 		log.Printf(
 			"[GRBL SendCommand] Read returned: n=%d err=%v",
 			n,
@@ -144,6 +158,10 @@ func (c *GRBLController) sendCommandLocked(
 		pending += string(buffer[:n])
 
 		for {
+			if c.StopRequested() {
+				return nil, fmt.Errorf("operation interrupted by STOP")
+			}
+
 			newlineIndex := strings.IndexByte(pending, '\n')
 			if newlineIndex == -1 {
 				break
@@ -188,6 +206,10 @@ func (c *GRBLController) ReadStatusReport() (string, error) {
 }
 
 func (c *GRBLController) readStatusReportLocked() (string, error) {
+	if c.StopRequested() {
+		return "", fmt.Errorf("operation interrupted by STOP")
+	}
+
 	if c.port == nil {
 		return "", fmt.Errorf("GRBL controller is not connected")
 	}
@@ -203,7 +225,15 @@ func (c *GRBLController) readStatusReportLocked() (string, error) {
 	var response string
 
 	for time.Now().Before(deadline) {
+		if c.StopRequested() {
+			return "", fmt.Errorf("operation interrupted by STOP")
+		}
+
 		n, err := c.port.Read(buffer)
+
+		if c.StopRequested() {
+			return "", fmt.Errorf("operation interrupted by STOP")
+		}
 
 		if err != nil {
 			c.markDisconnected()
@@ -283,6 +313,39 @@ func (c *GRBLController) Home() error {
 
 	if status.State != "Idle" || status.LimitSwitches.X || status.LimitSwitches.Y || status.LimitSwitches.Z {
 		return fmt.Errorf("invalid machine state after homing")
+	}
+
+	return nil
+}
+
+func (c *GRBLController) StopRequested() bool {
+	return c.stopRequested.Load()
+}
+
+func (c *GRBLController) ClearStop() {
+	c.stopRequested.Store(false)
+}
+
+func (c *GRBLController) Stop() error {
+	c.stopRequested.Store(true)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.port == nil {
+		return fmt.Errorf("GRBL is disconnected")
+	}
+
+	n, err := c.port.Write([]byte{0x18})
+
+	if err != nil {
+		c.markDisconnected()
+		return err
+	}
+
+	if n != 1 {
+		c.markDisconnected()
+		return fmt.Errorf("incomplete reset command")
 	}
 
 	return nil

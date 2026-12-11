@@ -55,6 +55,8 @@ type WSClient struct {
 type WSClients struct {
 	mu      sync.Mutex
 	clients map[*WSClient]struct{}
+
+	sessionMu sync.Mutex
 }
 
 type MachineStatusEvent struct {
@@ -84,19 +86,53 @@ func wsHandler(
 	machine *MachineRuntime,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !clients.sessionMu.TryLock() {
+			http.Error(
+				w,
+				"Another operator is connected",
+				http.StatusConflict,
+			)
+			return
+		}
+
+		defer clients.sessionMu.Unlock()
+
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			log.Println("WebSocket upgrade error:", err)
 			return
 		}
 
+		if err := configureHeartbeat(conn); err != nil {
+			_ = conn.Close()
+			return
+		}
+
+		done := make(chan struct{})
+		defer close(done)
+
+		go runHeartbeat(conn, done)
+
 		client := &WSClient{
 			conn: conn,
 		}
 
 		clients.Add(client)
-		defer clients.Remove(client)
-		defer conn.Close()
+
+		stopHandled := false
+
+		defer func() {
+			_ = conn.Close()
+			clients.Remove(client)
+
+			if !stopHandled {
+				log.Println("Control session lost - requesting STOP")
+
+				if err := machine.Stop(grbl, clients); err != nil {
+					log.Println("Disconnect STOP failed:", err)
+				}
+			}
+		}()
 
 		log.Println("WebSocket client connected")
 
@@ -186,15 +222,6 @@ func wsHandler(
 						log.Println("WebSocket write error:", err)
 					}
 
-					if !grbl.IsConnected() {
-						if err := client.WriteJSON(ControllerStateEvent{
-							Type:  "controllerState",
-							State: "disconnected",
-						}); err != nil {
-							log.Println("WebSocket write error:", err)
-						}
-					}
-
 					continue
 				}
 
@@ -246,6 +273,30 @@ func wsHandler(
 					complete(err)
 				}
 
+			case "stop":
+				err := machine.Stop(grbl, clients)
+				stopHandled = err == nil
+
+				if err != nil {
+					log.Println("STOP error:", err)
+
+					client.WriteJSON(ErrorEvent{
+						Type:      "error",
+						RequestID: header.RequestID,
+						Message:   err.Error(),
+						Timestamp: time.Now().Format(time.RFC3339),
+					})
+				} else {
+					log.Println("GRBL reset requested")
+
+					client.WriteJSON(AckEvent{
+						Type:      "ack",
+						RequestID: header.RequestID,
+					})
+				}
+
+				return
+
 			default:
 				log.Println("Unknown message type:", header.Type)
 			}
@@ -283,6 +334,10 @@ func pollGRBL(
 	}
 
 	defer machine.operationMu.Unlock()
+
+	if grbl.StopRequested() {
+		return
+	}
 
 	defer func() {
 		clients.Broadcast(HomingStateEvent{
