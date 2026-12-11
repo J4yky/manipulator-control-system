@@ -57,6 +57,11 @@ type WSClients struct {
 	clients map[*WSClient]struct{}
 }
 
+type MachineStatusEvent struct {
+	Type   string                    `json:"type"`
+	Status *controller.MachineStatus `json:"status"`
+}
+
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true
@@ -217,14 +222,42 @@ func reconnectGRBL(
 
 	for range ticker.C {
 		if grbl.IsConnected() {
-			if err := grbl.CheckConnection(); err != nil {
+			report, err := grbl.ReadStatusReport()
+
+			if err != nil {
 				log.Println("GRBL connection lost:", err)
 
 				clients.Broadcast(ControllerStateEvent{
 					Type:  "controllerState",
 					State: "disconnected",
 				})
+
+				clients.Broadcast(MachineStatusEvent{
+					Type:   "machineStatus",
+					Status: nil,
+				})
+
+				continue
 			}
+
+			status, err := controller.ParseStatusReport(report)
+
+			if err != nil {
+				log.Println("GRBL status parsing error:", err)
+
+				clients.Broadcast(MachineStatusEvent{
+					Type:   "machineStatus",
+					Status: nil,
+				})
+
+				continue
+			}
+
+			clients.Broadcast(MachineStatusEvent{
+				Type:   "machineStatus",
+				Status: &status,
+			})
+
 			continue
 		}
 

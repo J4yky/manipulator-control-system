@@ -1,5 +1,6 @@
 import type { ConnectionState } from "../types/events";
 import type { IncomingMessage, OutgoingMessage } from "../types/messages";
+import type { MachineStatus } from "../types/machine";
 
 let socket: WebSocket | null = null;
 
@@ -9,6 +10,9 @@ let connectionState: ConnectionState = "disconnected";
 let onConnectionStateChange: ((state: ConnectionState) => void) | null = null;
 
 let onControllerStateChange: ((state: ConnectionState) => void) | null = null;
+
+let onMachineStatusChange: ((status: MachineStatus | null) => void) | null =
+  null;
 
 function setConnectionState(state: ConnectionState) {
   connectionState = state;
@@ -29,6 +33,12 @@ export function setControllerStateListener(
   listener: ((state: ConnectionState) => void) | null,
 ) {
   onControllerStateChange = listener;
+}
+
+export function setMachineStatusListener(
+  listener: ((status: MachineStatus | null) => void) | null,
+) {
+  onMachineStatusChange = listener;
 }
 
 export function connectWebSocket() {
@@ -62,6 +72,7 @@ export function connectWebSocket() {
     socket = null;
     setConnectionState("disconnected");
     onControllerStateChange?.("disconnected");
+    onMachineStatusChange?.(null);
   };
 }
 
@@ -104,6 +115,15 @@ function handleIncomingMessage(rawMessage: string) {
 
       case "controllerState":
         onControllerStateChange?.(message.state);
+
+        if (message.state !== "connected") {
+          onMachineStatusChange?.(null);
+        }
+
+        break;
+
+      case "machineStatus":
+        onMachineStatusChange?.(message.status);
         break;
 
       default:

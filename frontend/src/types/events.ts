@@ -1,3 +1,5 @@
+import type { MachineStatus } from "./machine";
+
 export type MachineState = "idle" | "moving" | "homing" | "alarm" | "stopped";
 
 export type ConnectionState = "disconnected" | "connecting" | "connected";
@@ -44,8 +46,14 @@ export type AckEvent = {
   requestId: string;
 };
 
+export type MachineStatusEvent = {
+  type: "machineStatus";
+  status: MachineStatus | null;
+};
+
 export type ServerEvent =
   | MachineStateEvent
+  | MachineStatusEvent
   | ControllerStateEvent
   | CameraStateEvent
   | LogEvent
