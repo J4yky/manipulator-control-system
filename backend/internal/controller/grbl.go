@@ -164,18 +164,18 @@ func (c *GRBLController) SendCommand(command string) ([]string, error) {
 	return response, fmt.Errorf("GRBL response timeout")
 }
 
-func (c *GRBLController) CheckConnection() error {
+func (c *GRBLController) ReadStatusReport() (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.port == nil {
-		return fmt.Errorf("GRBL controller is not connected")
+		return "", fmt.Errorf("GRBL controller is not connected")
 	}
 
 	_, err := c.port.Write([]byte{'?'})
 	if err != nil {
 		c.markDisconnected()
-		return err
+		return "", err
 	}
 
 	deadline := time.Now().Add(1 * time.Second)
@@ -187,7 +187,7 @@ func (c *GRBLController) CheckConnection() error {
 
 		if err != nil {
 			c.markDisconnected()
-			return err
+			return "", err
 		}
 
 		if n == 0 {
@@ -196,12 +196,22 @@ func (c *GRBLController) CheckConnection() error {
 
 		response += string(buffer[:n])
 
-		if strings.Contains(response, "<") && strings.Contains(response, ">") {
-			log.Printf("[GRBL Status] %s", strings.TrimSpace(response))
-			return nil
+		start := strings.IndexByte(response, '<')
+
+		if start != -1 {
+			end := strings.IndexByte(response[start:], '>')
+
+			if end != -1 {
+				return response[start : start+end+1], nil
+			}
 		}
 	}
 
 	c.markDisconnected()
-	return fmt.Errorf("GRBL connection timeout")
+	return "", fmt.Errorf("GRBL connection timeout")
+}
+
+func (c *GRBLController) CheckConnection() error {
+	_, err := c.ReadStatusReport()
+	return err
 }
